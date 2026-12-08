@@ -1,6 +1,6 @@
 {
   "name": "account-migration",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Move Claude desktop Code-tab sessions, sidebar sections, fork links, scheduled tasks and presets to a new Claude account on the same Mac.",
   "author": {
     "name": "shouxindehai"

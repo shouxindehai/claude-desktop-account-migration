@@ -23,8 +23,9 @@ Commands
   plan      (new account, read-only) Show what a restore would add.
   apply     (new account, macOS Terminal only) Quit Claude, back up, write, reopen.
   verify    (new account, read-only) Check the result file by file.
-  sidebar-plan  Sections and their sessions, for rebuilding them with the app's own
-            sidebar tools (the app may reset sections it did not create itself).
+  sidebar-plan  With --missing: compare the old sections with the new sidebar as it is
+            now and list only what is left to do (sections the user already merged are
+            not recreated). Without: every old section, for rebuilding from scratch.
 
 Safety
 ------
@@ -54,7 +55,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPO_URL = "https://github.com/shouxindehai/claude-desktop-account-migration"
 
 HOME = Path.home()
@@ -651,8 +652,9 @@ def render_handoff(m, kit, changes, prev_at):
    - 不要用 Bash 工具或 App 内置终端直接跑 `apply`：App 退出时会把它一起杀掉（脚本也会拒绝）。
    - 窗口里报「不能在 Claude App 内部运行」或打不开时，不要反复重试：用 `open -R %(rc)s` 在访达里选中它，请用户**自己双击**；或让用户在「终端」App 里运行 `python3 %(tool)s apply`。
 3. **重开后核对**（用户说「核对账号迁移」时）：`python3 %(tool)s verify`。
-   - App 重启时可能丢掉直接写进配置的侧边栏分组，这是已知情况。verify 报分组缺失或会话不在原分组时，运行 `python3 %(tool)s sidebar-plan --missing`，按输出逐组 create_section 拿到 id，再 move_sessions 移入列出的会话（只移列出的父会话，fork 子会话会跟着走；已归档的工具移不了，跳过）。先告诉用户要建哪些分组、移哪些会话，用户同意再动手。
-   - 原来隐藏的分组，工具不能隐藏，提醒用户自己在侧边栏里隐藏。
+   - **对照，不要照搬**：App 重启时可能丢掉直接写进配置的分组，用户也可能已经在新账号里重新整理过（把几个旧分组并成一个、改名、挪会话）。按名字把旧分组全部建回来会和用户的新方案重复。verify 和 `python3 %(tool)s sidebar-plan --missing` 是拿旧分组和**现在的**侧边栏逐个对照：会话都已经归到别处的旧分组算「已并入」，不重建；用户挪走的会话不移回；空的旧分组默认不建；只处理没有归组的会话（放进同名分组，或它的老同组会话去了的分组，实在没有才重建旧分组）。
+   - 把对照结果整理成方案给用户看（保留什么、新建什么、移哪些会话；「⚠ 分到了不止一个分组」的要请用户确认有没有放错），用户同意后再用 create_section 拿 id、move_sessions 移入列出的会话（只移父会话，fork 子会话会跟着走；已归档的移不了）。
+   - 隐藏的分组，工具不能放入、删除或隐藏，请用户自己在侧边栏里操作。
    - 新账号里已有、旧账号没有的分组是用户自己建的，不要动。
    - 随机打开 1～2 个会话确认能看到旧对话。
 4. 提醒用户第 3 节「恢复后要手动做的」。
@@ -675,7 +677,7 @@ def render_handoff(m, kit, changes, prev_at):
 
 1. 登录新账号 → 打开 **Code** 标签 → 随便选个文件夹**新建一个会话**。
 2. 在这个会话里说：**「按交接文档恢复」**。
-3. 同意计划 → 在弹出的「终端」里输入 `y`（没弹出就在访达里双击 `restore.command`）→ 等 Claude 自动重启 → 再开一个会话说「**核对账号迁移**」，让 Claude 补齐侧边栏分组。
+3. 同意计划 → 在弹出的「终端」里输入 `y`（没弹出就在访达里双击 `restore.command`）→ 等 Claude 自动重启 → 再开一个会话说「**核对账号迁移**」，Claude 会拿旧分组和你现在的侧边栏对照，给出合并方案。
 
 ## 3. 迁移范围
 
@@ -752,8 +754,15 @@ When the user asks you to restore from this handoff:
    - Do not run `apply` through your Bash tool or the app's built-in terminal: they die with the app (the tool refuses anyway).
    - If the window says it "cannot run inside the Claude app" or does not open, do not keep retrying: reveal it in Finder with `open -R %(rc)s` and ask the user to **double-click it themselves**, or to run `python3 %(tool)s apply` in Terminal.app.
 3. **After the relaunch** (user says "verify the account migration"): `python3 %(tool)s verify`.
-   - The app may drop sidebar sections that were written straight into its config when it restarts; this is expected. If verify reports missing sections or sessions outside their old section, run `python3 %(tool)s sidebar-plan --missing` and follow it: create_section for each listed section to get its id, then move_sessions with the listed sessions (parents only, fork children follow; archived ones cannot be moved, skip them). Tell the user which sections you will create and which sessions you will move, and go ahead once they agree.
-   - The tools cannot hide a section; if one was hidden before, ask the user to hide it in the sidebar.
+   - **Reconcile, do not copy back.** When the app restarts it may drop sections that were written straight into its config. The user may also have reorganized the new sidebar already: merged old sections, renamed some, moved sessions. Recreating every old section by name would then duplicate their new structure.
+     - verify and `python3 %(tool)s sidebar-plan --missing` compare each old section with the sidebar **as it is now**:
+       - An old section whose sessions are all filed somewhere counts as merged and is not recreated.
+       - Sessions the user moved are not moved back.
+       - Empty old sections are not recreated by default.
+       - Only sessions filed nowhere need action. They go into the same-name section, or the section that took their old section-mates; if neither exists, the old section is recreated.
+     - Present the result as a proposal: what stays, what gets created, which sessions move. Ask the user to check anything marked "⚠ went to more than one section".
+     - After they agree, call create_section to get each id, then move_sessions with the listed sessions. Move parents only: fork children follow, and archived sessions cannot be moved.
+   - The tools cannot file into, delete or hide a hidden section; ask the user to do that in the sidebar.
    - Sections that only the new account has were made by the user; leave them alone.
    - Open one or two sessions to confirm the old messages show.
 4. Remind the user of the manual items in section 3.
@@ -776,7 +785,7 @@ When the user asks you to restore from this handoff:
 
 1. Sign in → open the **Code** tab → start a session in any folder.
 2. In that session say: **"restore from the account handoff"**.
-3. Approve the plan → type `y` in the Terminal window (if none appears, double-click `restore.command` in Finder) → wait for Claude to reopen → in a new session say "**verify the account migration**" so Claude can rebuild any missing sidebar sections.
+3. Approve the plan → type `y` in the Terminal window (if none appears, double-click `restore.command` in Finder) → wait for Claude to reopen → in a new session say "**verify the account migration**". Claude compares the old sections with your sidebar as it is now and proposes how to merge them.
 
 ## 3. Scope
 
@@ -1225,26 +1234,22 @@ def cmd_apply(args):
 
 
 def effective_groups(sess, sections, groups):
-    """sessionId -> section name, following the fork parent when a session has no assignment of its own."""
+    """sessionId -> id of the manual section the session shows under (its own assignment, else its
+    fork parent's), or None when it shows under no section."""
     asg = (groups or {}).get("assignments") or {}
-    names = {g.get("id"): g.get("name") for g in (groups or {}).get("groups", [])}
-    for sec in (sections or {}).get("sections", []):
-        if sec.get("kind") == "manual":
-            names[sec.get("id")] = sec.get("name")
-    live = {sec.get("id") for sec in (sections or {}).get("sections", []) if sec.get("kind") == "manual"}
+    live = {x.get("id") for x in (sections or {}).get("sections", []) if x.get("kind") == "manual"}
     ids = set(sess)
     out = {}
     for sid in sess:
-        cur, seen = sid, set()
+        cur, seen, g = sid, set(), None
         while cur and cur not in seen:
             seen.add(cur)
-            g = asg.get("code:" + cur)
-            if g:
-                out[sid] = names.get(g) if g in live else None
+            a = asg.get("code:" + cur)
+            if a:
+                g = a if a in live else None
                 break
-            cur = parent_of(sess[cur], ids) if cur in sess else None
-        else:
-            out[sid] = None
+            cur = parent_of(sess[cur], ids)
+        out[sid] = g
     return out
 
 
@@ -1262,30 +1267,110 @@ def new_account_state(new_key):
     return tdir, sections, groups, sess
 
 
-def sidebar_gaps(src, new_key):
-    """What the new account's sidebar still lacks, compared by section NAME (a section rebuilt with the
-    app's tools gets a new id). Archived sessions are skipped: the sidebar tools cannot move them."""
-    want_sess = src.sessions()
+def reconcile(src, new_key):
+    """Compare each old section with the new account's sidebar as it is NOW, without recreating blindly.
+
+    The user may have reorganized the sidebar in the new account (merged sections, renamed, moved
+    sessions). So an old section is looked at through its sessions:
+      ok      the same section exists (same id, or same name); nothing is loose
+      merged  it is gone, but every one of its sessions is already filed somewhere: not recreated
+      file    some of its sessions are filed nowhere: file them into the same-name section, else into
+              the section that took most of their old section-mates
+      create  it is gone and none of its sessions is filed anywhere: recreate it
+      empty   it has nothing to show any more (no sessions, or only archived / deleted ones)
+    Sessions the user filed into another section are never moved back. Archived sessions and fork
+    children (they follow their parent) are skipped: the sidebar tools cannot move them.
+    """
+    want = src.sessions()
     _, nsec, ngrp, nsess = new_account_state(new_key)
-    want_names = [x.get("name") for x in sorted((src.sections or {}).get("sections", []), key=lambda x: x.get("order", 0)) if x.get("kind") == "manual"]
-    have_names = {x.get("name") for x in nsec.get("sections", []) if x.get("kind") == "manual"}
-    want_eff = effective_groups(want_sess, src.sections, src.groups)
-    have_eff = effective_groups(nsess, nsec, ngrp)
-    ids = set(want_sess)
-    misfiled = []
-    for sid, g in want_eff.items():
-        d = want_sess[sid]
-        if not g or d.get("isArchived") or sid not in nsess or have_eff.get(sid) == g:
-            continue
-        p = parent_of(d, ids)
-        if p and want_eff.get(p) == g:
-            continue  # follows its parent when the parent is moved
-        misfiled.append({"sessionId": sid, "title": d.get("title"), "want": g, "now": have_eff.get(sid)})
-    return {
-        "missingSections": [n for n in want_names if n not in have_names],
-        "misfiled": misfiled,
-        "extraSections": sorted(n for n in have_names if n not in set(want_names)),
-    }
+    ids = set(want)
+    old_eff = effective_groups(want, src.sections, src.groups)
+    new_eff = effective_groups(nsess, nsec, ngrp)
+    new_manual = [x for x in nsec.get("sections", []) if x.get("kind") == "manual"]
+    new_names = {x.get("id"): x.get("name") for x in new_manual}
+    new_shown = {x.get("id"): x.get("shown", True) for x in new_manual}
+    same = section_id_map(src.sections, nsec)
+    out = []
+    for s in sorted([x for x in (src.sections or {}).get("sections", []) if x.get("kind") == "manual"], key=lambda x: x.get("order", 0)):
+        oid = s.get("id")
+        members, archived = [], 0
+        for k, g in old_eff.items():
+            if g != oid:
+                continue
+            p = parent_of(want[k], ids)
+            if p and old_eff.get(p) == oid:
+                continue  # a fork child follows its parent
+            cur = nsess.get(k)
+            if cur is None:
+                continue  # deleted in the new account, or not restored (verify reports that separately)
+            if cur.get("isArchived"):
+                archived += 1
+                continue
+            members.append({"sessionId": k, "title": cur.get("title"), "now": new_eff.get(k)})
+        loose = [m for m in members if not m["now"]]
+        filed = [m for m in members if m["now"]]
+        e = {
+            "name": s.get("name"), "oldId": oid, "shown": s.get("shown", True), "collapsed": s.get("collapsed", False),
+            "archivedMembers": archived, "target": None, "targetId": None, "targetShown": True,
+            "into": dict(Counter(new_names.get(m["now"]) for m in filed)),
+            "members": [{"sessionId": m["sessionId"], "title": m["title"], "now": new_names.get(m["now"])} for m in filed],
+            "move": [{"sessionId": m["sessionId"], "title": m["title"]} for m in loose],
+            "elsewhere": [],
+        }
+        if oid in same:
+            tid = same[oid]
+            e["target"], e["targetId"], e["targetShown"] = new_names.get(tid), tid, new_shown.get(tid, True)
+            e["elsewhere"] = [{"title": m["title"], "now": new_names.get(m["now"])} for m in filed if m["now"] != tid]
+            e["status"] = "file" if loose else "ok"
+        elif not members:
+            e["status"] = "empty"
+        elif not loose:
+            e["status"] = "merged"
+        elif filed:
+            tid = Counter(m["now"] for m in filed).most_common(1)[0][0]
+            e["target"], e["targetId"], e["targetShown"] = new_names.get(tid), tid, new_shown.get(tid, True)
+            e["status"] = "file"
+        else:
+            e["status"] = "create"
+        out.append(e)
+    return out
+
+
+def print_reconcile(rec, steps=False):
+    names = lambda xs: T("、", ", ").join("「%s」" % e["name"] if LANG == "zh" else "'%s'" % e["name"] for e in xs)
+    ok = [e for e in rec if e["status"] == "ok"]
+    merged = [e for e in rec if e["status"] == "merged"]
+    empty = [e for e in rec if e["status"] == "empty"]
+    todo = [e for e in rec if e["status"] in ("file", "create")]
+    print(T("侧边栏（旧账号的分组逐个和现在的侧边栏对照）：", "Sidebar (each old section compared with the sidebar as it is now):"))
+    if ok:
+        print("  ✓ " + T("已在：", "in place: ") + names(ok))
+    for e in merged:
+        dest = T("、", ", ").join("%s(%d)" % (k, v) for k, v in e["into"].items())
+        print("  ↪ " + T("%s 的会话都已归到 %s，不用重建", "%s: its sessions are all filed under %s already; not recreated")
+              % (names([e]), dest))
+        if len(e["into"]) > 1:
+            print("      " + T("⚠ 分到了不止一个分组，确认一下每个是否放对：", "⚠ they went to more than one section; check each:"))
+            for m in e["members"]:
+                print("        - %s → %s" % (m["title"], m["now"]))
+    for e in rec:
+        if e["elsewhere"]:
+            print("  · " + T("%s 原来的 %d 个会话现在在别的分组（保持现状，不移回）：", "%s: %d of its sessions are now in other sections (left as they are): ")
+                  % (names([e]), len(e["elsewhere"])) + T("、", ", ").join("%s → %s" % (m["title"], m["now"]) for m in e["elsewhere"]))
+    if empty:
+        print("  ○ " + T("没有可显示会话的旧分组，默认不重建（用户想要再建）：", "old sections with nothing to show; not recreated unless the user wants them: ") + names(empty))
+    for e in todo:
+        if e["status"] == "create":
+            print("  ＋ " + T("重建 %s，放入 %d 个会话%s", "recreate %s with %d sessions%s")
+                  % (names([e]), len(e["move"]), "" if e["shown"] else T("（原为隐藏：建好后请用户自己隐藏）", " (was hidden: ask the user to hide it afterwards)")))
+        else:
+            hidden = "" if e["targetShown"] else T("（该分组是隐藏的，工具放不进去：请用户先把它显示出来）", " (that section is hidden, the tools cannot file into it: ask the user to show it first)")
+            print("  → " + T("%s 有 %d 个会话没归组，放进「%s」%s", "%s: %d sessions are filed nowhere; file them under '%s'%s")
+                  % (names([e]), len(e["move"]), e["target"], hidden))
+        if steps:
+            for r in e["move"]:
+                print("      - %s  %s" % (r["sessionId"], r["title"]))
+    return todo
 
 
 def cmd_verify(args):
@@ -1297,55 +1382,37 @@ def cmd_verify(args):
     gone = deleted_in(tdir)
     missing = [d.get("title") for sid, d in want.items() if sid not in have and sid not in gone]
     deleted = [d.get("title") for sid, d in want.items() if sid not in have and sid in gone]
-    gaps = sidebar_gaps(src, new_key)
     no_tr = [d.get("title") for d in want.values() if not transcript_path(d).exists()]
-    n_sec = len([x for x in (src.sections or {}).get("sections", []) if x.get("kind") == "manual"])
     print(T("新账号：%s", "New account: %s") % new_key)
     print(T("会话文件：应有 %d，缺 %d %s", "Session files: expected %d, missing %d %s") % (len(want), len(missing), missing[:10] if missing else ""))
     if deleted:
         print(T("   （另有 %d 个恢复后被你在新账号里删除，不算缺：%s）", "   (%d more were deleted in the new account after the restore; not counted: %s)") % (len(deleted), deleted[:10]))
-    print(T("侧边栏分组（按名字）：应有 %d，缺 %d %s", "Sidebar sections (by name): expected %d, missing %d %s") % (n_sec, len(gaps["missingSections"]), gaps["missingSections"] or ""))
-    print(T("会话归组（未归档的）：不在原分组 %d 个", "Section membership (unarchived): %d sessions not in their old section") % len(gaps["misfiled"]))
-    for r in gaps["misfiled"][:15]:
-        print("   - %s → %s" % (r["title"], r["want"]))
-    if gaps["extraSections"]:
-        print(T("新账号里另有分组（旧账号没有，不动它们）：%s", "Sections only the new account has (left alone): %s") % ", ".join(gaps["extraSections"]))
+    todo = print_reconcile(reconcile(src, new_key))
     print(T("对话记录(.jsonl)：缺 %d %s", "Transcripts (.jsonl): missing %d %s") % (len(no_tr), no_tr[:10] if no_tr else ""))
-    ok = not missing and not gaps["missingSections"] and not gaps["misfiled"]
-    print(T("结论：%s", "Result: %s") % (T("✅ 全部到位", "✅ all in place") if ok else T("⚠ 有缺项，见上", "⚠ something is missing, see above")))
-    if gaps["missingSections"] or gaps["misfiled"]:
-        print(T("App 重启后可能丢掉直接写入的侧边栏分组。修复：运行 `sidebar-plan --missing`，按输出用侧边栏工具 create_section + move_sessions 补齐。",
-                "The app may drop sidebar sections written behind its back when it restarts. Fix: run `sidebar-plan --missing` and follow it with the sidebar tools create_section + move_sessions."))
+    ok = not missing and not todo
+    print(T("结论：%s", "Result: %s") % (T("✅ 全部到位", "✅ all in place") if ok else T("⚠ 有待处理项，见上", "⚠ something to fix, see above")))
+    if todo:
+        print(T("运行 `sidebar-plan --missing` 看具体步骤，和用户确认后用侧边栏工具 create_section + move_sessions 处理。",
+                "Run `sidebar-plan --missing` for the exact steps; after the user agrees, use the sidebar tools create_section + move_sessions."))
     sys.exit(0 if ok else 2)
 
 
-def sidebar_plan(m, only_missing=None):
-    """Sections to (re)create through the app's own sidebar tools, with the sessions to file in each.
+def sidebar_plan(m):
+    """All old sections with their sessions, from the manifest alone (for rebuilding from scratch).
 
     Only top-level members are listed: nested (fork) children follow their parent when it is moved,
-    and archived sessions cannot be moved by the sidebar tools. With only_missing (the result of
-    sidebar_gaps), sections that exist and sessions already in place are left out.
+    and archived sessions cannot be moved by the sidebar tools.
     """
     rows = m["sessions"]
     by_id = {r["sessionId"]: r for r in rows}
-    todo = None
-    if only_missing is not None:
-        todo = {r["sessionId"] for r in only_missing["misfiled"]}
     out = []
     for s in sorted(manual_sections(m), key=lambda s: s["order"]):
         top = [r for r in rows if r["groupId"] == s["id"] and not (r["nestedUnder"] and by_id[r["nestedUnder"]]["groupId"] == s["id"])]
-        move = [{"sessionId": r["sessionId"], "title": r["title"]} for r in top if not r["isArchived"]]
-        if todo is not None:
-            move = [r for r in move if r["sessionId"] in todo]
-            create = s["name"] in only_missing["missingSections"]
-            if not create and not move:
-                continue
-        else:
-            create = True
         out.append({
-            "name": s["name"], "create": create, "oldId": s["id"], "order": s["order"],
-            "shown": s.get("shown", True), "collapsed": s.get("collapsed", False), "move": move,
-            "archivedMembers": [{"sessionId": r["sessionId"], "title": r["title"]} for r in top if r["isArchived"]],
+            "name": s["name"], "status": "create", "oldId": s["id"], "order": s["order"],
+            "shown": s.get("shown", True), "collapsed": s.get("collapsed", False),
+            "move": [{"sessionId": r["sessionId"], "title": r["title"]} for r in top if not r["isArchived"]],
+            "archivedMembers": sum(1 for r in top if r["isArchived"]),
         })
     return out
 
@@ -1355,32 +1422,37 @@ def cmd_sidebar_plan(args):
     m = load_json(kit.manifest)
     if not m:
         die(T("交接包里没有 manifest.json。", "The kit has no manifest.json."))
-    gaps = None
     if args.missing:
         old_key, new_key = resolve_pair(args, kit)
-        gaps = sidebar_gaps(Source(old_key, kit, prefer=args.source), new_key)
-    plan = sidebar_plan(m, gaps)
+        rec = reconcile(Source(old_key, kit, prefer=args.source), new_key)
+        if args.json:
+            print(json.dumps(rec, ensure_ascii=False, indent=2))
+            return
+        todo = print_reconcile(rec, steps=True)
+        print()
+        if not todo:
+            print(T("没有要处理的：侧边栏不用改。", "Nothing to do: the sidebar needs no change."))
+        else:
+            print(T("步骤：先把上面的方案给用户看，同意后：「重建」的用 create_section 拿到 id；再对每一项用 move_sessions 一次移入列出的会话（fork 子会话会跟着父会话走）。",
+                    "Steps: show the above to the user first; once they agree, create_section for each 'recreate' to get its id, then move_sessions with the listed sessions for each item (fork children follow their parent)."))
+        return
+    plan = sidebar_plan(m)
     if args.json:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
-    if not plan:
-        print(T("侧边栏分组和归组都已到位，不用修。", "Sidebar sections and membership are all in place; nothing to fix."))
-        return
-    print(T("按下面的顺序用侧边栏工具修复（create_section 拿到 id → move_sessions 一次移入该组列出的会话；只移列出的父会话，fork 子会话会跟着走）：",
-            "Fix in this order with the sidebar tools (create_section to get the id → move_sessions with the listed sessions; move only the listed parents, fork children follow):"))
+    print(T("旧账号的全部分组和会话（从零重建时用；新账号里已经整理过的话，请改用 --missing）：",
+            "All old sections and their sessions (for rebuilding from scratch; if the new sidebar has been reorganized, use --missing):"))
     for x in plan:
         flags = []
-        if not x["create"]:
-            flags.append(T("分组已存在", "section exists"))
         if not x["shown"]:
-            flags.append(T("原为隐藏，请用户自己隐藏", "was hidden: the user hides it"))
+            flags.append(T("原为隐藏", "was hidden"))
         if x["collapsed"]:
             flags.append(T("原为折叠", "was collapsed"))
         print("\n## %s%s" % (x["name"], (" (" + ", ".join(flags) + ")") if flags else ""))
         for r in x["move"]:
             print("  - %s  %s" % (r["sessionId"], r["title"]))
         if x["archivedMembers"]:
-            print(T("  （另有 %d 个已归档会话属于此组，工具无法移动，可忽略）", "  (%d archived members cannot be moved by the tools; ignore them)") % len(x["archivedMembers"]))
+            print(T("  （另有 %d 个已归档会话，工具无法移动）", "  (%d archived members cannot be moved by the tools)") % x["archivedMembers"])
 
 
 def main():
@@ -1414,7 +1486,7 @@ def main():
     s.add_argument("--no-quit", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("verify", parents=[common], help="(new account) check the result")
     s = sub.add_parser("sidebar-plan", parents=[common], help="sections + sessions to rebuild with the app's sidebar tools")
-    s.add_argument("--missing", action="store_true", help="only what the signed-in (new) account still lacks")
+    s.add_argument("--missing", action="store_true", help="compare with the signed-in (new) account's sidebar as it is now; only what is left to do")
     s.add_argument("--json", action="store_true", help="machine-readable output")
     args = ap.parse_args()
     LANG = args.lang or detect_lang()

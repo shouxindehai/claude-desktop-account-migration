@@ -68,7 +68,7 @@ Ask it to "refresh the migration snapshot" any time before you switch. It report
 1. Sign in with the new account, open the **Code** tab and start a session in any folder.
 2. Say: **"restore from the account handoff"**. Claude shows a read-only plan, then opens `restore.command` in Terminal.
 3. Type `y` there. Claude quits, the files are written, and Claude reopens.
-4. Start a session and say **"verify the account migration"**. Claude checks everything and rebuilds any sidebar sections the app dropped, using the app's own sidebar tools after you approve.
+4. Start a session and say **"verify the account migration"**. Claude checks everything. It compares your old sidebar sections with the sidebar as it is now, and treats sections you have already merged or reorganized as done. Then it proposes how to file what is left, and makes those changes with the app's own sidebar tools after you approve.
 
 Then switch permission modes back yourself where you want them, and re-enable scheduled tasks. Both are left off on purpose.
 
@@ -81,7 +81,7 @@ python3 claude_migrate.py pointer       # old account: note in ~/.claude/CLAUDE.
 python3 claude_migrate.py plan          # new account: read-only preview
 open ~/Documents/Claude-Account-Migration/restore.command   # new account: restore (Terminal)
 python3 claude_migrate.py verify        # new account: check
-python3 claude_migrate.py sidebar-plan --missing   # what the sidebar still lacks
+python3 claude_migrate.py sidebar-plan --missing   # old sections vs. the sidebar now: what is left to do
 python3 claude_migrate.py pointer --restored
 ```
 
@@ -96,7 +96,11 @@ Options: `--kit DIR`, `--lang zh|en`, `--old-key` / `--new-key <account-uuid>/<o
 
 ## Known quirks
 
-- After the relaunch, the app may drop sidebar sections that were written while it was closed. Sessions and fork links stay. `verify` notices this, and `sidebar-plan --missing` gives the exact `create_section` / `move_sessions` steps that rebuild them through the app.
+- After the relaunch, the app may drop sidebar sections that were written while it was closed. Sessions and fork links stay. Old sections are then reconciled rather than copied back:
+  - `verify` and `sidebar-plan --missing` compare each old section with your sidebar as it is now.
+  - A section whose sessions you already filed elsewhere counts as merged.
+  - Sessions you moved stay where you put them.
+  - Only sessions filed nowhere get `create_section` / `move_sessions` steps.
 - The sidebar tools cannot move archived sessions or hide a section. Hide sections yourself if they were hidden before.
 - If an account has several organization folders, the one with sessions wins. Override it with `--new-key`.
 
@@ -150,7 +154,7 @@ Claude 会做三件事：
 1. 登录新账号 → 打开 **Code** 标签 → 随便新建一个会话。
 2. 说「**按交接文档恢复**」。Claude 会先给出只读的恢复计划，再打开「终端」。
 3. 在「终端」里输入 `y`。Claude 会被自动退出、写入、重新打开。
-4. 新开一个会话说「**核对账号迁移**」。Claude 会逐项核对，并在你同意后用 App 自带的侧边栏工具补齐被 App 丢掉的分组。
+4. 新开一个会话说「**核对账号迁移**」。Claude 会拿旧分组和你**现在的**侧边栏逐个对照：已经被你合并或整理过的旧分组不会重建，你挪过的会话也不会被移回去。它只把没归组的会话整理成方案给你看，你同意后再用 App 自带的侧边栏工具调整。
 
 **安全约定**：
 

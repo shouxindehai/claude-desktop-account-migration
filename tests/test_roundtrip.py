@@ -257,20 +257,17 @@ class RoundTrip(unittest.TestCase):
         out = self.apply().stdout
         self.assertIn("Everything is already in the new account", out)
 
-        # the app drops the sections it did not create itself -> verify + sidebar-plan --missing
+        # the app drops the sections it did not create itself. Work now has nothing to show (s3 was deleted
+        # in the new account, s4 is archived) and Hidden stuff was empty: neither is recreated.
         cfg = json.loads(f.cfg.read_text())
         sp = cfg["preferences"]["epitaxyPrefs"]["dframe-code-sections"][NEW_KEY]
         sp["sections"] = [s for s in sp["sections"] if s.get("name") not in ("Work", "Hidden stuff")]
         f.cfg.write_text(json.dumps(cfg, indent=2))
-        r = self.run_tool("verify", codes=(2,))
-        self.assertIn("missing 2 ['Work', 'Hidden stuff']", r.stdout)
-        self.assertIn("sidebar-plan --missing", r.stdout)
-        plan = json.loads(self.run_tool("sidebar-plan", "--missing", "--json").stdout)
-        self.assertEqual([x["name"] for x in plan], ["Work", "Hidden stuff"], "PhD is complete; empty sections are still rebuilt")
-        self.assertTrue(plan[0]["create"])
-        self.assertFalse(plan[1]["shown"])
-        self.assertEqual(plan[0]["move"], [], "s3 was deleted, s4 is archived")
-        self.assertEqual([x["sessionId"] for x in plan[0]["archivedMembers"]], ["local_s4"])
+        r = self.run_tool("verify")
+        self.assertIn("not recreated unless the user wants them: 'Work', 'Hidden stuff'", r.stdout)
+        rec = {x["name"]: x for x in json.loads(self.run_tool("sidebar-plan", "--missing", "--json").stdout)}
+        self.assertEqual({k: v["status"] for k, v in rec.items()}, {"Work": "empty", "PhD": "ok", "Hidden stuff": "empty"})
+        self.assertEqual(rec["Work"]["archivedMembers"], 1)
         full = json.loads(self.run_tool("sidebar-plan", "--json").stdout)
         phd = [x for x in full if x["name"] == "PhD"][0]
         self.assertEqual([x["sessionId"] for x in phd["move"]], ["local_s1"], "fork child follows its parent")
@@ -283,6 +280,72 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual(cm.count("claude-desktop-account-migration:begin"), 1)
         self.run_tool("pointer", "--remove")
         self.assertNotIn("account-migration:begin", (f.home / "CLAUDE.md").read_text())
+
+    def set_new_sidebar(self, sections, assignments):
+        cfg = json.loads(self.f.cfg.read_text())
+        ep = cfg["preferences"]["epitaxyPrefs"]
+        ep["dframe-code-sections"][NEW_KEY] = {"sections": [builtin("pinned", 0)] + [section(i, n, k + 1) for k, (i, n) in enumerate(sections)] + [builtin("sessions", len(sections) + 1)]}
+        ep["dframe-group-scopes"][NEW_KEY] = {"groups": [{"id": i, "name": n, "mode": "code"} for i, n in sections],
+                                              "assignments": {"code:" + k: v for k, v in assignments.items()}, "order": {}}
+        self.f.cfg.write_text(json.dumps(cfg, indent=2))
+
+    def reconcile(self):
+        return {x["name"]: x for x in json.loads(self.run_tool("sidebar-plan", "--missing", "--json").stdout)}
+
+    def test_reorganized_sidebar_is_reconciled_not_recreated(self):
+        f = self.f
+        f.write_session(f.old_dir, f.sess("local_s7", "Shop analytics", str(f.work / "proj"), 3500))
+        cfg = json.loads(f.cfg.read_text())
+        cfg["preferences"]["epitaxyPrefs"]["dframe-group-scopes"][OLD_KEY]["assignments"]["code:local_s7"] = SEC_WORK
+        f.cfg.write_text(json.dumps(cfg, indent=2))
+        self.run_tool("snapshot")
+        f.switch()
+        self.apply()
+        EVE, SHOP = "cg-eeeeeeee-0000-4000-8000-0000000000ee", "cg-ssssssss-0000-4000-8000-0000000000ss"
+
+        # the app dropped the old sections; the user made one "Everything" section and filed PhD's and one of Work's sessions
+        self.set_new_sidebar([(EVE, "Everything")], {"local_s1": EVE, "local_s3": EVE})
+        rec = self.reconcile()
+        self.assertEqual(rec["PhD"]["status"], "merged", "all of PhD (s1, its fork child follows) is filed already")
+        self.assertEqual(rec["PhD"]["into"], {"Everything": 1})
+        self.assertEqual(rec["Work"]["status"], "file")
+        self.assertEqual(rec["Work"]["target"], "Everything", "the loose session joins its old section-mates")
+        self.assertEqual([x["sessionId"] for x in rec["Work"]["move"]], ["local_s7"])
+        self.assertEqual(rec["Hidden stuff"]["status"], "empty")
+        r = self.run_tool("verify", codes=(2,))
+        self.assertIn("'PhD': its sessions are all filed under Everything(1) already; not recreated", r.stdout)
+        self.assertIn("file them under 'Everything'", r.stdout)
+        self.assertNotIn("＋", r.stdout, "nothing is to be recreated")
+
+        # once the loose one is filed too, nothing is left to do
+        self.set_new_sidebar([(EVE, "Everything")], {"local_s1": EVE, "local_s3": EVE, "local_s7": EVE})
+        r = self.run_tool("verify")
+        self.assertIn("all in place", r.stdout)
+
+        # split across two sections: still merged, but flagged so the user can check for a misfile
+        self.set_new_sidebar([(EVE, "Everything"), (SHOP, "Shop")], {"local_s1": EVE, "local_s3": EVE, "local_s7": SHOP})
+        rec = self.reconcile()
+        self.assertEqual(rec["Work"]["status"], "merged")
+        self.assertEqual(rec["Work"]["into"], {"Everything": 1, "Shop": 1})
+        self.assertIn("went to more than one section", self.run_tool("verify").stdout)
+
+        # the same-name section exists but the user moved one session elsewhere: it is not moved back
+        self.set_new_sidebar([(SEC_WORK, "Work"), (SHOP, "Shop")], {"local_s3": SEC_WORK, "local_s7": SHOP, "local_s1": SHOP})
+        rec = self.reconcile()
+        self.assertEqual(rec["Work"]["status"], "ok")
+        self.assertEqual(rec["Work"]["elsewhere"], [{"title": "Shop analytics", "now": "Shop"}])
+
+        # nothing filed at all (the app dropped everything, the user changed nothing): recreate the old sections
+        self.set_new_sidebar([], {})
+        rec = self.reconcile()
+        self.assertEqual(rec["Work"]["status"], "create")
+        self.assertEqual(sorted(x["sessionId"] for x in rec["Work"]["move"]), ["local_s3", "local_s7"])
+        self.assertEqual(rec["PhD"]["status"], "create")
+        self.assertEqual([x["sessionId"] for x in rec["PhD"]["move"]], ["local_s1"])
+        self.assertEqual(rec["Hidden stuff"]["status"], "empty")
+        out = self.run_tool("sidebar-plan", "--missing").stdout
+        self.assertIn("recreate 'Work' with 2 sessions", out)
+        self.assertIn("local_s7  Shop analytics", out)
 
     def test_restore_from_snapshot_only(self):
         f = self.f

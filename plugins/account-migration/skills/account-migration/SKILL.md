@@ -17,7 +17,7 @@ Everything runs through one stdlib-only Python script, `scripts/claude_migrate.p
 | `plan` | new account | Read-only preview of what a restore adds |
 | `apply` | new account | Quits Claude, backs up, writes, reopens Claude. **Only in Terminal.app**, via `restore.command` |
 | `verify` | new account | Checks sessions, sections (by name) and membership |
-| `sidebar-plan --missing` | new account | What the sidebar still lacks, as create_section / move_sessions steps |
+| `sidebar-plan --missing` | new account | Old sections compared with the sidebar as it is now: what is merged already, and the few create_section / move_sessions steps left |
 
 Common options: `--kit DIR` (default `~/Documents/Claude-Account-Migration`, or the folder the script sits in when that holds a `manifest.json`), `--lang zh|en` (default: the system language), `--old-key` / `--new-key` `<account-uuid>/<org-uuid>`.
 
@@ -54,14 +54,14 @@ Follow HANDOFF.md section 0. The steps and the reasons behind them:
    - Never run `apply` through the Bash tool or an in-app terminal. Those processes are children of the app, and the app quitting kills them halfway. The tool refuses to run there.
    - If the Terminal window refuses or nothing opens, do not loop. Run `open -R <kit>/restore.command` to show it in Finder, and ask the user to double-click it.
 3. **Verify**, when the user comes back and says "verify the account migration" / 核对账号迁移: run `python3 <kit>/claude_migrate.py verify`.
-4. **Rebuild the sidebar.** The app can discard sidebar sections that were written into its config while it was closed, and does so on its next start. Sessions, fork links and archive state are kept; sections and membership may be lost. If verify reports missing sections or misfiled sessions:
-   - Run `sidebar-plan --missing`.
-   - Show the user the sections you will create and the sessions you will move, then go ahead when they agree.
-   - For each listed section, call `create_section` with that name to get its id, then `move_sessions` with the listed session ids.
-   - Move only the listed parents. Fork children move with their parent, and the tool cannot move archived sessions.
-   - Sections that exist only in the new account are the user's own; leave them alone.
-   - The tools cannot hide a section. If one was hidden before, ask the user to hide it themselves.
-   - Run `verify` again afterwards.
+4. **Reconcile the sidebar; do not copy it back.** The app can discard sections that were written into its config while it was closed, and does so on its next start. Sessions, fork links and archive state are kept. Meanwhile the user may already have reorganized the new sidebar: merged several old sections into one, renamed them, moved sessions. Recreating every old section by name would then duplicate their new structure. So `verify` and `sidebar-plan --missing` compare each old section with the sidebar **as it is now**:
+   - **in place**: the same section (same id or name) exists.
+   - **merged**: the section is gone, but all its sessions are filed somewhere already. Do not recreate it. If they went to more than one section (marked ⚠), show the user where each one is, so they can catch a misfile.
+   - Sessions the user moved to another section stay where they are.
+   - **empty**: nothing left to show. Do not recreate it unless the user wants it.
+   - **file / recreate**: only sessions that are filed nowhere need action. They go into the same-name section, or the section that took most of their old section-mates. Only when none of an old section's sessions is filed anywhere is the section itself recreated.
+
+   Present this as a short proposal: the sections that stay, what gets created, which sessions move. Once the user agrees, call `create_section` to get the ids, then `move_sessions` with the listed session ids. Move only parents: fork children follow, and archived sessions cannot be moved. The tools cannot file into, delete or hide a hidden section; ask the user to do those in the sidebar. Sections that only the new account has are the user's own, so leave them alone. While you are there, point out obvious clutter, such as many old scheduled-task runs or an empty duplicate section, and offer to archive it; do not delete anything unasked. Run `verify` again afterwards.
 5. **Manual leftovers**: tell the user about these.
    - Restored sessions are in `default` permission mode.
    - Scheduled tasks come back disabled.
