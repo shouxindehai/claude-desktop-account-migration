@@ -1,0 +1,12 @@
+{
+  "name": "account-migration",
+  "version": "1.0.0",
+  "description": "Move Claude desktop Code-tab sessions, sidebar sections, fork links, scheduled tasks and presets to a new Claude account on the same Mac.",
+  "author": {
+    "name": "shouxindehai"
+  },
+  "homepage": "https://github.com/shouxindehai/claude-desktop-account-migration",
+  "repository": "https://github.com/shouxindehai/claude-desktop-account-migration",
+  "license": "MIT",
+  "keywords": ["claude-desktop", "account", "migration", "sessions", "backup"]
+}

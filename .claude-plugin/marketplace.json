@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "desktop-account-migration",
+  "description": "Move Claude desktop Code-tab sessions to a new account on the same Mac (unofficial).",
+  "owner": {
+    "name": "shouxindehai"
+  },
+  "plugins": [
+    {
+      "name": "account-migration",
+      "source": "./plugins/account-migration",
+      "description": "Move Claude desktop Code-tab sessions, sidebar sections, fork links, scheduled tasks and presets to a new Claude account on the same Mac."
+    }
+  ]
+}
